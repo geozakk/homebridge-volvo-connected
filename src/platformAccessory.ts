@@ -1,148 +1,139 @@
-import type { CharacteristicValue, PlatformAccessory, Service } from 'homebridge';
+import { Service, PlatformAccessory, CharacteristicValue } from "homebridge";
 
-import type { ExampleHomebridgePlatform } from './platform.js';
+import { VolvoConnectedPlatform } from "./platform.js";
 
 /**
- * Platform Accessory
- * An instance of this class is created for each accessory your platform registers
- * Each accessory may expose multiple services of different service types.
+ * VolvoConnectedPlatformAccessory
+ * An instance of this class is created for each accessory your platform registers.
  */
-export class ExamplePlatformAccessory {
+export class VolvoConnectedPlatformAccessory {
   private service: Service;
 
-  /**
-   * These are just used to create a working example
-   * You should implement your own code to track the state of your accessory
-   */
-  private exampleStates = {
-    On: false,
-    Brightness: 100,
-  };
-
   constructor(
-    private readonly platform: ExampleHomebridgePlatform,
-    private readonly accessory: PlatformAccessory,
+    private readonly platform: VolvoConnectedPlatform,
+    private readonly accessory: PlatformAccessory
   ) {
-    // set accessory information
-    this.accessory.getService(this.platform.Service.AccessoryInformation)!
-      .setCharacteristic(this.platform.Characteristic.Manufacturer, 'Default-Manufacturer')
-      .setCharacteristic(this.platform.Characteristic.Model, 'Default-Model')
-      .setCharacteristic(this.platform.Characteristic.SerialNumber, 'Default-Serial');
+    // 1. Set accessory information
+    this.accessory
+      .getService(this.platform.Service.AccessoryInformation)!
+      .setCharacteristic(this.platform.Characteristic.Manufacturer, "Volvo")
+      .setCharacteristic(this.platform.Characteristic.Model, "XC90")
+      .setCharacteristic(
+        this.platform.Characteristic.SerialNumber,
+        accessory.context.device.vin
+      );
 
-    // get the LightBulb service if it exists, otherwise create a new LightBulb service
-    // you can create multiple services for each accessory
+    // 2. Get the LockMechanism service (or add it if it doesn't exist)
+    this.service =
+      this.accessory.getService(this.platform.Service.LockMechanism) ||
+      this.accessory.addService(this.platform.Service.LockMechanism);
 
-    if (accessory.context.device.CustomService) {
-      // This is only required when using Custom Services and Characteristics not support by HomeKit
-      this.service = this.accessory.getService(this.platform.CustomServices[accessory.context.device.CustomService]) ||
-        this.accessory.addService(this.platform.CustomServices[accessory.context.device.CustomService]);
-    } else {
-      this.service = this.accessory.getService(this.platform.Service.Lightbulb) || this.accessory.addService(this.platform.Service.Lightbulb);
-    }
+    // Set the service name (this shows up in the Home app)
+    this.service.setCharacteristic(
+      this.platform.Characteristic.Name,
+      "Volvo Lock"
+    );
 
-    // set the service name, this is what is displayed as the default name on the Home app
-    // in this example we are using the name we stored in the `accessory.context` in the `discoverDevices` method.
-    this.service.setCharacteristic(this.platform.Characteristic.Name, accessory.context.device.exampleDisplayName);
+    // 3. Register handlers for the Lock Characteristics
 
-    // each service must implement at-minimum the "required characteristics" for the given service type
-    // see https://developers.homebridge.io/#/service/Lightbulb
+    // Handle "SET" requests (User clicks lock/unlock in Home app)
+    this.service
+      .getCharacteristic(this.platform.Characteristic.LockTargetState)
+      .onSet(this.setLockState.bind(this));
 
-    // register handlers for the On/Off Characteristic
-    this.service.getCharacteristic(this.platform.Characteristic.On)
-      .onSet(this.setOn.bind(this)) // SET - bind to the `setOn` method below
-      .onGet(this.getOn.bind(this)); // GET - bind to the `getOn` method below
+    // Handle "GET" requests (HomeKit asks "Is it locked?")
+    this.service
+      .getCharacteristic(this.platform.Characteristic.LockCurrentState)
+      .onGet(this.getLockState.bind(this));
 
-    // register handlers for the Brightness Characteristic
-    this.service.getCharacteristic(this.platform.Characteristic.Brightness)
-      .onSet(this.setBrightness.bind(this)); // SET - bind to the `setBrightness` method below
-
-    /**
-     * Creating multiple services of the same type.
-     *
-     * To avoid "Cannot add a Service with the same UUID another Service without also defining a unique 'subtype' property." error,
-     * when creating multiple services of the same type, you need to use the following syntax to specify a name and subtype id:
-     * this.accessory.getService('NAME') || this.accessory.addService(this.platform.Service.Lightbulb, 'NAME', 'USER_DEFINED_SUBTYPE_ID');
-     *
-     * The USER_DEFINED_SUBTYPE must be unique to the platform accessory (if you platform exposes multiple accessories, each accessory
-     * can use the same subtype id.)
-     */
-
-    // Example: add two "motion sensor" services to the accessory
-    const motionSensorOneService = this.accessory.getService('Motion Sensor One Name')
-      || this.accessory.addService(this.platform.Service.MotionSensor, 'Motion Sensor One Name', 'YourUniqueIdentifier-1');
-
-    const motionSensorTwoService = this.accessory.getService('Motion Sensor Two Name')
-      || this.accessory.addService(this.platform.Service.MotionSensor, 'Motion Sensor Two Name', 'YourUniqueIdentifier-2');
-
-    /**
-     * Updating characteristics values asynchronously.
-     *
-     * Example showing how to update the state of a Characteristic asynchronously instead
-     * of using the `on('get')` handlers.
-     * Here we change update the motion sensor trigger states on and off every 10 seconds
-     * the `updateCharacteristic` method.
-     *
-     */
-    let motionDetected = false;
+    // 4. Start a polling loop to keep status updated in the background
+    // Volvo API rate limits are strict, so we poll every 2 minutes (120,000ms)
     setInterval(() => {
-      // EXAMPLE - inverse the trigger
-      motionDetected = !motionDetected;
-
-      // push the new value to HomeKit
-      motionSensorOneService.updateCharacteristic(this.platform.Characteristic.MotionDetected, motionDetected);
-      motionSensorTwoService.updateCharacteristic(this.platform.Characteristic.MotionDetected, !motionDetected);
-
-      this.platform.log.debug('Triggering motionSensorOneService:', motionDetected);
-      this.platform.log.debug('Triggering motionSensorTwoService:', !motionDetected);
-    }, 10000);
+      this.getLockState();
+    }, 120000);
   }
 
   /**
    * Handle "SET" requests from HomeKit
-   * These are sent when the user changes the state of an accessory, for example, turning on a Light bulb.
+   * This is triggered when the user taps the Lock icon in the Home app.
    */
-  async setOn(value: CharacteristicValue) {
-    // implement your own code to turn your device on/off
-    this.exampleStates.On = value as boolean;
+  async setLockState(value: CharacteristicValue) {
+    const vin = this.accessory.context.device.vin;
+    // value is 1 for SECURED (Lock), 0 for UNSECURED (Unlock)
+    const isSecured =
+      value === this.platform.Characteristic.LockTargetState.SECURED;
 
-    this.platform.log.debug('Set Characteristic On ->', value);
+    try {
+      if (isSecured) {
+        this.platform.log.info("Requesting Car Lock...");
+        await this.platform.volvoClient?.lockCar(vin);
+      } else {
+        this.platform.log.info("Requesting Car Unlock...");
+        await this.platform.volvoClient?.unlockCar(vin);
+      }
+
+      // If the API call didn't throw an error, we assume it worked.
+      // We update the "Current State" to match the "Target State" immediately so the spinner stops.
+      this.service.updateCharacteristic(
+        this.platform.Characteristic.LockCurrentState,
+        value
+      );
+      this.platform.log.info(
+        isSecured ? "Car Locked Successfully" : "Car Unlocked Successfully"
+      );
+    } catch (error) {
+      this.platform.log.error("Failed to toggle lock state:", error);
+      // Tell HomeKit the operation failed
+      throw new this.platform.api.hap.HapStatusError(
+        this.platform.api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE
+      );
+    }
   }
 
   /**
-   * Handle the "GET" requests from HomeKit
-   * These are sent when HomeKit wants to know the current state of the accessory, for example, checking if a Light bulb is on.
-   *
-   * GET requests should return as fast as possible. A long delay here will result in
-   * HomeKit being unresponsive and a bad user experience in general.
-   *
-   * If your device takes time to respond you should update the status of your device
-   * asynchronously instead using the `updateCharacteristic` method instead.
-   * In this case, you may decide not to implement `onGet` handlers, which may speed up
-   * the responsiveness of your device in the Home app.
-
-   * @example
-   * this.service.updateCharacteristic(this.platform.Characteristic.On, true)
+   * Handle "GET" requests from HomeKit
+   * This determines the current status of the lock.
    */
-  async getOn(): Promise<CharacteristicValue> {
-    // implement your own code to check if the device is on
-    const isOn = this.exampleStates.On;
+  async getLockState(): Promise<CharacteristicValue> {
+    const vin = this.accessory.context.device.vin;
 
-    this.platform.log.debug('Get Characteristic On ->', isOn);
+    try {
+      // 1. Fetch latest data from Volvo
+      // We ask for the 'doors' endpoint
+      const data = await this.platform.volvoClient?.get(vin, "doors");
 
-    // if you need to return an error to show the device as "Not Responding" in the Home app:
-    // throw new this.platform.api.hap.HapStatusError(this.platform.api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE);
+      // 2. Parse the result
+      // API usually returns { carLocked: "LOCKED" | "UNLOCKED" | "PARTIALLY_LOCKED" }
+      const isLocked = data.carLocked === "LOCKED";
 
-    return isOn;
-  }
+      // 3. Convert to HomeKit format
+      const currentHash = isLocked
+        ? this.platform.Characteristic.LockCurrentState.SECURED
+        : this.platform.Characteristic.LockCurrentState.UNSECURED;
 
-  /**
-   * Handle "SET" requests from HomeKit
-   * These are sent when the user changes the state of an accessory, for example, changing the Brightness
-   */
-  async setBrightness(value: CharacteristicValue) {
-    // implement your own code to set the brightness
-    this.exampleStates.Brightness = value as number;
+      const targetHash = isLocked
+        ? this.platform.Characteristic.LockTargetState.SECURED
+        : this.platform.Characteristic.LockTargetState.UNSECURED;
 
-    this.platform.log.debug('Set Characteristic Brightness -> ', value);
+      this.platform.log.debug(`Volvo Door Status: ${data.carLocked}`);
+
+      // 4. Update the characteristics
+      this.service.updateCharacteristic(
+        this.platform.Characteristic.LockTargetState,
+        targetHash
+      );
+      this.service.updateCharacteristic(
+        this.platform.Characteristic.LockCurrentState,
+        currentHash
+      );
+
+      return currentHash;
+    } catch (error) {
+      this.platform.log.error("Failed to fetch lock state:", error);
+      // If we can't reach Volvo, show "No Response" in HomeKit
+      throw new this.platform.api.hap.HapStatusError(
+        this.platform.api.hap.HAPStatus.SERVICE_COMMUNICATION_FAILURE
+      );
+    }
   }
 }

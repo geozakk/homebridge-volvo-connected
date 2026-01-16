@@ -1,18 +1,67 @@
 {
-  "pluginAlias": "ExampleHomebridgePlugin",
+  "pluginAlias": "VolvoConnected",
   "pluginType": "platform",
   "singular": true,
-  "strictValidation": false,
+  "headerDisplay": "Volvo XC90 Plugin",
   "schema": {
     "type": "object",
-    "required": ["name"],
-    "additionalProperties": false,
     "properties": {
       "name": {
         "title": "Name",
         "type": "string",
-        "default": "Example Dynamic Platform"
+        "default": "Volvo XC90",
+        "description": "The name that appears in the Homebridge log."
+      },
+      "vccApiKey": {
+        "title": "VCC API Key",
+        "type": "string",
+        "required": true,
+        "description": "Primary Key from developer.volvocars.com"
+      },
+      "clientId": {
+        "title": "Client ID",
+        "type": "string",
+        "required": true
+      },
+      "clientSecret": {
+        "title": "Client Secret",
+        "type": "string",
+        "required": true
+      },
+      "refreshToken": {
+        "title": "Refresh Token",
+        "type": "string",
+        "required": true,
+        "description": "Your initial OAuth Refresh Token (generated via curl)."
+      },
+      "vin": {
+        "title": "VIN",
+        "type": "string",
+        "required": true,
+        "minLength": 17,
+        "maxLength": 17,
+        "description": "The Vehicle Identification Number."
       }
     }
-  }
+  },
+  "layout": [
+    "name",
+    {
+      "type": "fieldset",
+      "title": "Authentication",
+      "items": [
+        "vccApiKey",
+        "clientId",
+        "clientSecret",
+        "refreshToken"
+      ]
+    },
+    {
+      "type": "fieldset",
+      "title": "Vehicle",
+      "items": [
+        "vin"
+      ]
+    }
+  ]
 }
